@@ -1,0 +1,539 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+<title>Погоня — Одинцово</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+ min-height:100vh;background:#171923;
+ color:white;font-family:Arial,sans-serif;text-align:center
+}
+h2{font-size:21px}
+canvas{
+ width:100%;max-width:900px;height:auto;
+ border:3px solid white;border-radius:12px;
+ display:block;margin:auto;background:#b8d7e8;
+ touch-action:none
+}
+.panel{
+ max-width:900px;margin:12px auto;padding:12px;
+ background:#292e40;border-radius:12px
+}
+.control{margin:12px 0}
+input{width:65%;max-width:300px;vertical-align:middle}
+.buttons{
+ display:flex;justify-content:center;flex-wrap:wrap;
+ gap:9px;margin:12px 0
+}
+button{
+ padding:13px 16px;border:0;border-radius:10px;
+ color:white;font-weight:bold;font-size:15px;
+ background:#2879e8;cursor:pointer
+}
+button:active{transform:scale(.96)}
+button,input{touch-action:manipulation}
+body{overscroll-behavior:none}
+#jump{background:#19a66b}
+#pause{background:#d58a17}
+#restart{background:#d44949}
+.active{outline:3px solid white}
+</style>
+</head>
+<body>
+
+<h2>🏃 ПОГОНЯ: ТИМОФЕЙ ПРОТИВ КАБИЛДЖОНА</h2>
+
+<canvas id="game" width="900" height="450"></canvas>
+
+<div class="panel">
+ <b>Выбери карту:</b>
+ <div class="buttons">
+  <button id="corridorMap" class="active">🏫 Коридор</button>
+  <button id="stairsMap">🪜 Лестница</button>
+ </div>
+
+ <div>Расстояние: <b id="distance">180</b> м</div>
+
+ <div class="control">
+  Скорость Тимофея: <b id="speedText">1.0x</b><br>
+  <input id="speed" type="range"
+   min="0.5" max="3" step="0.1" value="1">
+ </div>
+
+ <div class="control">
+  Скорость Кабилджона: <b id="kabilSpeedText">1.0x</b><br>
+  <input id="kabilSpeed" type="range"
+   min="0.5" max="3" step="0.1" value="1">
+ </div>
+
+ <div class="buttons">
+  <button id="jump">⬆ ПРЫЖОК</button>
+  <button id="pause">⏸ ПАУЗА</button>
+  <button id="restart">↻ ЗАНОВО</button>
+ </div>
+
+ <p id="status">Тимофей догоняет Кабилджона!</p>
+</div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+if (tg) {
+  tg.ready();
+  tg.expand();
+  try { tg.setHeaderColor("#171923"); tg.setBackgroundColor("#171923"); } catch (e) {}
+}
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const distanceText=document.getElementById("distance");
+const speedInput=document.getElementById("speed");
+const kabilInput=document.getElementById("kabilSpeed");
+const speedText=document.getElementById("speedText");
+const kabilSpeedText=document.getElementById("kabilSpeedText");
+const statusText=document.getElementById("status");
+
+let running=true;
+let gameOver=false;
+let roadOffset=0;
+let distance=180;
+let speed=1;
+let kabilSpeed=1;
+let jumpPower=0;
+let currentMap="corridor";
+
+const timofey={
+ x:272,y:330,color:"#e64b3c",
+ name:"ТИМОФЕЙ",phase:0
+};
+
+const kabil={
+ x:650,y:330,color:"#2876d2",
+ name:"КАБИЛДЖОН",phase:0
+};
+
+function reset(){
+ running=true;
+ gameOver=false;
+ roadOffset=0;
+ distance=180;
+ jumpPower=0;
+ speed=1;
+ kabilSpeed=1;
+
+ speedInput.value=1;
+ kabilInput.value=1;
+ speedText.textContent="1.0x";
+ kabilSpeedText.textContent="1.0x";
+
+ timofey.phase=0;
+ kabil.phase=0;
+ timofey.x=272;
+ kabil.x=650;
+
+ statusText.textContent="Тимофей догоняет Кабилджона!";
+ document.getElementById("pause").textContent="⏸ ПАУЗА";
+}
+
+function drawSchool(){
+ const g=ctx.createLinearGradient(0,0,0,450);
+ g.addColorStop(0,"#b8dff2");
+ g.addColorStop(1,"#e9f1f5");
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,900,450);
+
+ ctx.fillStyle="#e7d5b9";
+ ctx.fillRect(0,0,900,275);
+
+ for(let i=0;i<6;i++){
+  let x=i*190-(roadOffset%190);
+
+  ctx.fillStyle="#91c5df";
+  ctx.fillRect(x+25,45,115,105);
+
+  ctx.strokeStyle="#fff";
+  ctx.lineWidth=6;
+  ctx.strokeRect(x+25,45,115,105);
+
+  ctx.beginPath();
+  ctx.moveTo(x+82,45);
+  ctx.lineTo(x+82,150);
+  ctx.moveTo(x+25,98);
+  ctx.lineTo(x+140,98);
+  ctx.stroke();
+
+  ctx.fillStyle="#a77a52";
+  ctx.fillRect(x+20,190,125,12);
+  ctx.fillStyle="#735238";
+  ctx.fillRect(x+30,202,10,38);
+  ctx.fillRect(x+125,202,10,38);
+ }
+
+ ctx.fillStyle="#9cabb7";
+ ctx.fillRect(0,275,900,175);
+
+ ctx.strokeStyle="#7e8d99";
+ ctx.lineWidth=2;
+
+ for(let x=-100;x<1000;x+=100){
+  let xx=x-(roadOffset%100);
+  ctx.beginPath();
+  ctx.moveTo(xx,275);
+  ctx.lineTo(xx-80,450);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle="#fff";
+ ctx.font="bold 27px Arial";
+ ctx.textAlign="center";
+ ctx.fillText("ШКОЛА ОДИНЦОВО",450,30);
+}
+
+function drawStairs(){
+ const g=ctx.createLinearGradient(0,0,0,450);
+ g.addColorStop(0,"#b8dff2");
+ g.addColorStop(1,"#e9f1f5");
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,900,450);
+
+ ctx.fillStyle="#e7d5b9";
+ ctx.fillRect(0,0,900,275);
+
+ ctx.fillStyle="#91c5df";
+ ctx.fillRect(650,45,150,110);
+ ctx.strokeStyle="white";
+ ctx.lineWidth=7;
+ ctx.strokeRect(650,45,150,110);
+
+ ctx.fillStyle="#c1b6a5";
+ ctx.fillRect(0,245,900,205);
+
+ for(let i=0;i<14;i++){
+  let x=i*85-(roadOffset%85);
+  let y=430-i*17;
+
+  ctx.fillStyle="#858d97";
+  ctx.fillRect(x,y,90,20);
+
+  ctx.fillStyle="#d2d7dc";
+  ctx.fillRect(x,y,90,7);
+
+  ctx.strokeStyle="#59616b";
+  ctx.lineWidth=2;
+  ctx.strokeRect(x,y,90,20);
+ }
+
+ ctx.strokeStyle="#505d69";
+ ctx.lineWidth=9;
+ ctx.beginPath();
+ ctx.moveTo(0,220);
+ ctx.lineTo(900,65);
+ ctx.stroke();
+
+ ctx.strokeStyle="#707d88";
+ ctx.lineWidth=5;
+
+ for(let i=0;i<9;i++){
+  let x=i*115;
+  let y=220-i*19;
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x,390-i*19);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle="#fff";
+ ctx.fillRect(300,15,300,55);
+ ctx.fillStyle="#222";
+ ctx.font="bold 25px Arial";
+ ctx.textAlign="center";
+ ctx.fillText("ШКОЛА ОДИНЦОВО",450,51);
+ ctx.font="bold 19px Arial";
+ ctx.fillText("ЛЕСТНИЦА",450,100);
+}
+
+function drawGoldBar(x,y){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(-0.15);
+
+ ctx.fillStyle="#e6a900";
+ ctx.beginPath();
+ ctx.moveTo(-20,-8);
+ ctx.lineTo(-13,-20);
+ ctx.lineTo(15,-20);
+ ctx.lineTo(22,-8);
+ ctx.lineTo(17,8);
+ ctx.lineTo(-16,8);
+ ctx.closePath();
+ ctx.fill();
+
+ ctx.strokeStyle="#fff0a0";
+ ctx.lineWidth=3;
+ ctx.stroke();
+
+ ctx.fillStyle="#8b5a00";
+ ctx.font="bold 8px Arial";
+ ctx.textAlign="center";
+ ctx.fillText("GOLD",0,-3);
+
+ ctx.restore();
+}
+
+function drawPerson(p,isKabil){
+ const bob=Math.sin(p.phase*2)*5;
+ const leg=Math.sin(p.phase)*22;
+ const arm=Math.sin(p.phase+Math.PI)*18;
+
+ const stairOffset=currentMap==="stairs"
+   ? Math.sin(p.phase*0.5)*7 : 0;
+
+ const baseY=p.y-(isKabil?0:jumpPower)+stairOffset;
+
+ ctx.save();
+ ctx.translate(p.x,baseY+bob);
+
+ ctx.fillStyle="rgba(0,0,0,.2)";
+ ctx.beginPath();
+ ctx.ellipse(0,5+jumpPower,35,8,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.strokeStyle="#24242b";
+ ctx.lineWidth=11;
+ ctx.lineCap="round";
+
+ ctx.beginPath();
+ ctx.moveTo(-8,-42);
+ ctx.lineTo(-13+leg,-8);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(8,-42);
+ ctx.lineTo(13-leg,-8);
+ ctx.stroke();
+
+ ctx.fillStyle="#fff";
+ ctx.beginPath();
+ ctx.ellipse(-13+leg,-5,15,6,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.beginPath();
+ ctx.ellipse(13-leg,-5,15,6,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle=p.color;
+ ctx.fillRect(-18,-95,36,55);
+
+ ctx.strokeStyle="#efbd91";
+ ctx.lineWidth=10;
+
+ ctx.beginPath();
+ ctx.moveTo(-15,-85);
+ ctx.lineTo(-28-arm,-57);
+ ctx.stroke();
+
+ ctx.beginPath();
+ ctx.moveTo(15,-85);
+ ctx.lineTo(28+arm,-58);
+ ctx.stroke();
+
+ ctx.fillStyle="#efbd91";
+ ctx.beginPath();
+ ctx.arc(0,-112,22,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#30251f";
+ ctx.beginPath();
+ ctx.arc(0,-119,22,Math.PI,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#222";
+ ctx.beginPath();
+ ctx.arc(7,-113,2.5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.strokeStyle="#7c3028";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.arc(5,-106,7,0.2,1.5);
+ ctx.stroke();
+
+ if(isKabil){
+  drawGoldBar(38,-66);
+ }
+
+ ctx.fillStyle="#111";
+ ctx.font="bold 17px Arial";
+ ctx.textAlign="center";
+ ctx.fillText(p.name,0,-145);
+
+ ctx.restore();
+}
+
+function drawHUD(){
+ ctx.fillStyle="rgba(0,0,0,.65)";
+ ctx.fillRect(15,12,210,45);
+ ctx.fillStyle="#fff";
+ ctx.font="bold 19px Arial";
+ ctx.textAlign="left";
+ ctx.fillText("🏃 ПОГОНЯ!",28,42);
+}
+
+function update(){
+ if(!running||gameOver)return;
+
+ roadOffset+=3*speed;
+
+ timofey.phase+=0.20*speed;
+ kabil.phase+=0.23*kabilSpeed;
+
+ distance+=(kabilSpeed-speed)*0.12;
+ distance=Math.max(0,Math.min(500,distance));
+
+ kabil.x=650;
+ timofey.x=650-distance*2.1;
+
+ if(timofey.x<130)timofey.x=130;
+
+ if(jumpPower>0){
+  jumpPower-=4;
+  if(jumpPower<0)jumpPower=0;
+ }
+
+ distanceText.textContent=Math.ceil(distance);
+
+ if(distance===0){
+  gameOver=true;
+  statusText.textContent="Кабилджон кричит: ГОЛДААААА!!!";
+ }else if(distance>=500){
+  statusText.textContent="Кабилджон сильно оторвался!";
+ }else if(kabilSpeed>speed){
+  statusText.textContent="Кабилджон убегает!";
+ }else if(kabilSpeed<speed){
+  statusText.textContent="Тимофей сокращает расстояние!";
+ }else{
+  statusText.textContent="Они бегут с одинаковой скоростью!";
+ }
+}
+
+function draw(){
+ ctx.clearRect(0,0,900,450);
+
+ if(currentMap==="corridor"){
+  drawSchool();
+ }else{
+  drawStairs();
+ }
+
+ drawPerson(kabil,true);
+ drawPerson(timofey,false);
+ drawHUD();
+
+ if(!running){
+  ctx.fillStyle="rgba(0,0,0,.6)";
+  ctx.fillRect(0,0,900,450);
+  ctx.fillStyle="white";
+  ctx.font="bold 48px Arial";
+  ctx.textAlign="center";
+  ctx.fillText("ПАУЗА",450,225);
+ }
+
+ if(gameOver){
+  ctx.fillStyle="rgba(0,0,0,.72)";
+  ctx.fillRect(0,0,900,450);
+
+  ctx.fillStyle="#ffe16b";
+  ctx.font="bold 48px Arial";
+  ctx.textAlign="center";
+  ctx.fillText("ТИМОФЕЙ ДОГНАЛ!",450,120);
+
+  ctx.fillStyle="#ffcc00";
+  ctx.font="bold 65px Arial";
+  ctx.fillText("ГОЛДААААА!!!",450,225);
+
+  ctx.fillStyle="white";
+  ctx.font="24px Arial";
+  ctx.fillText("Кабилджон потерял свой отрыв!",450,285);
+
+  ctx.font="20px Arial";
+  ctx.fillText("Нажми ЗАНОВО, чтобы сыграть ещё",450,340);
+ }
+}
+
+// Переключение карт
+const corridorButton=document.getElementById("corridorMap");
+const stairsButton=document.getElementById("stairsMap");
+
+corridorButton.addEventListener("click",()=>{
+ currentMap="corridor";
+ corridorButton.classList.add("active");
+ stairsButton.classList.remove("active");
+});
+
+stairsButton.addEventListener("click",()=>{
+ currentMap="stairs";
+ stairsButton.classList.add("active");
+ corridorButton.classList.remove("active");
+});
+
+// Прыжок
+document.getElementById("jump").addEventListener("click",()=>{
+ if(running&&!gameOver&&jumpPower===0){
+  jumpPower=85;
+ }
+});
+
+// Пауза
+document.getElementById("pause").addEventListener("click",()=>{
+ if(gameOver)return;
+ running=!running;
+ document.getElementById("pause").textContent=
+  running?"⏸ ПАУЗА":"▶ ПРОДОЛЖИТЬ";
+});
+
+// Перезапуск
+document.getElementById("restart").addEventListener("click",reset);
+
+// Скорость Тимофея
+speedInput.addEventListener("input",()=>{
+ speed=Number(speedInput.value);
+ speedText.textContent=speed.toFixed(1)+"x";
+});
+
+// Скорость Кабилджона
+kabilInput.addEventListener("input",()=>{
+ kabilSpeed=Number(kabilInput.value);
+ kabilSpeedText.textContent=kabilSpeed.toFixed(1)+"x";
+});
+
+// Клавиатура
+window.addEventListener("keydown",e=>{
+ if(e.code==="Space"||e.code==="ArrowUp"){
+  e.preventDefault();
+  if(running&&!gameOver&&jumpPower===0){
+   jumpPower=85;
+  }
+ }
+
+ if(e.code==="Escape"&&!gameOver){
+  running=!running;
+  document.getElementById("pause").textContent=
+   running?"⏸ ПАУЗА":"▶ ПРОДОЛЖИТЬ";
+ }
+});
+
+function loop(){
+ update();
+ draw();
+ requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
